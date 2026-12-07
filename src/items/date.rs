@@ -28,7 +28,7 @@
 
 use winnow::{
     ascii::alpha1,
-    combinator::{alt, eof, opt, preceded, terminated},
+    combinator::{alt, eof, not, opt, preceded, terminated},
     error::ErrMode,
     stream::AsChar,
     token::take_while,
@@ -37,6 +37,7 @@ use winnow::{
 
 use super::{
     primitive::{ctx_err, dec_uint, multispace1, s},
+    relative,
     year::{year_from_str, year_str},
 };
 
@@ -251,10 +252,14 @@ fn literal2(input: &mut &str) -> ModalResult<Date> {
         s(dec_uint),
         opt(terminated(
             preceded(
-                // GNU quirk: for formats like `Nov 14, 2022`, there must be some
-                // space between the comma and the year. This is probably to
-                // distinguish with floats.
-                opt(s(terminated(',', multispace1))),
+                alt((
+                    // GNU quirk: for formats like `Nov 14, 2022`, there must be some
+                    // space between the comma and the year. This is probably to
+                    // distinguish with floats.
+                    s(terminated(',', multispace1)).void(),
+                    // Without a comma, `Dec 7 2 days` is a relative item, not a year.
+                    not(relative::parse).void(),
+                )),
                 year_str,
             ),
             // The year must be followed by a space or end of input.
