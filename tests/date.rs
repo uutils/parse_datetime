@@ -125,6 +125,28 @@ fn test_date_omitting_year(#[case] input: &str, #[case] year: u32, #[case] expec
     check_relative(now, input, expected);
 }
 
+// Without a comma, a number after month and day that is followed by a unit
+// starts a relative item. It is not the year. Checked with GNU date 9.12.
+#[rstest]
+#[case::days_ago("Dec 7 2 days ago", "2026-12-05 00:00:00+00:00")]
+#[case::days("Dec 7 3 days", "2026-12-10 00:00:00+00:00")]
+#[case::week("Dec 25 1 week", "2027-01-01 00:00:00+00:00")]
+#[case::hour("Dec 7 1 hour", "2026-12-07 01:00:00+00:00")]
+#[case::seconds("Dec 7 90 seconds", "2026-12-07 00:01:30+00:00")]
+#[case::fortnights("Dec 7 2 fortnights", "2027-01-04 00:00:00+00:00")]
+#[case::year_then_days_ago("Dec 7 2026 2 days ago", "2026-12-05 00:00:00+00:00")]
+#[case::year_is_a_unit_count("Dec 7 2026 hours", "2027-03-01 10:00:00+00:00")]
+#[case::comma_keeps_the_year("Dec 7, 2 days ago", "0002-12-06 00:00:00+00:00")]
+#[case::day_first_keeps_the_year("7 Dec 2 days ago", "0002-12-06 00:00:00+00:00")]
+fn test_month_day_then_number_and_unit(#[case] input: &str, #[case] expected: &str) {
+    let base = "2026-12-07 12:00:00"
+        .parse::<DateTime>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC)
+        .unwrap();
+    check_relative(base, input, expected);
+}
+
 #[rstest]
 #[case::tz_prefix_est5("TZ=\"EST5\" 1970-01-01 00:00", "1970-01-01 00:00:00-05:00")]
 #[case::tz_prefix_pst8("TZ=\"PST8\" 1970-01-01 00:00", "1970-01-01 00:00:00-08:00")]
