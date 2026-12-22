@@ -5,7 +5,7 @@ use jiff::{civil, Span, ToSpan, ZonedDateTime};
 
 use super::{date, epoch, error, offset, relative, time, weekday, year, Item};
 use crate::extended::{DateParts, TimeParts};
-use crate::{ExtendedDateTime, ParsedDateTime};
+use crate::{ExtendedDateTime, OffsetSource, ParseTrace, ParsedDateTime, RelativeAdjustment};
 
 /// The builder is used to construct a DateTime object from various components.
 /// The parser creates a `DateTimeBuilder` object with the parsed components,
@@ -216,28 +216,38 @@ impl DateTimeBuilder {
     ///     is ignored when an explicit calendar date is given.
     ///   - d. Apply fixed offset if present (anchors the instant).
     ///   - e. Apply relative adjustments (e.g., "+3 days", "-2 months").
-    pub(super) fn build(mut self) -> Result<ParsedDateTime, error::Error> {
-        if self.date.is_some() {
-            self.weekday = None;
-        }
+    pub(super) fn build(self) -> Result<ParsedDateTime, error::Error> {
+        self.resolve(false).map(|(date, _)| date)
+    }
 
-        if let Some(date) = self.date.as_ref() {
-            if date.year.unwrap_or(0) > 9999 {
-                return self.build_extended();
-            }
+    pub(super) fn build_with_trace(
+        self,
+    ) -> Result<(ParsedDateTime, Option<ParseTrace>), error::Error> {
+        self.resolve(true)
+    }
+
+    fn resolve(
+        self,
+        record_trace: bool,
+    ) -> Result<(ParsedDateTime, Option<ParseTrace>), error::Error> {
+        let extended = |builder: Self| builder.build_extended().map(|date| (date, None));
+        if self
+            .date
+            .as_ref()
+            .is_some_and(|d| d.year.unwrap_or(0) > 9999)
+        {
+            return extended(self);
         }
 
         if !self.should_try_extended_fallback() {
-            return self.build_in_range().map(ParsedDateTime::InRange);
+            return self.build_in_range(record_trace);
         }
 
-        // Near the year-9999 boundary, otherwise valid inputs can fail during
-        // in-range resolution due to transient timestamp/offset conversions.
-        // Retry in extended mode for boundary-risk contexts.
-        match self.clone().build_in_range() {
-            Ok(dt) => Ok(ParsedDateTime::InRange(dt)),
-            Err(in_range_err) => self.build_extended().or(Err(in_range_err)),
-        }
+        // Near year 9999 a transient overflow may require extended arithmetic.
+        // Only the successful attempt can return a trace.
+        self.clone()
+            .build_in_range(record_trace)
+            .or_else(|err| extended(self).or(Err(err)))
     }
 
     fn should_try_extended_fallback(&self) -> bool {
@@ -251,7 +261,10 @@ impl DateTimeBuilder {
             || self.base.as_ref().is_some_and(|b| b.year() >= 9999)
     }
 
-    fn build_in_range(self) -> Result<ZonedDateTime, error::Error> {
+    fn build_in_range(
+        self,
+        record_trace: bool,
+    ) -> Result<(ParsedDateTime, Option<ParseTrace>), error::Error> {
         // 1. Choose the base instant.
         // If a TZ="..." prefix was parsed, it should override the base's timezone
         // while keeping the base's timestamp for relative date calculations.
@@ -265,16 +278,17 @@ impl DateTimeBuilder {
         // 2. Absolute timestamp override everything else.
         if let Some(ts) = self.timestamp {
             let ts = jiff::Timestamp::try_from(ts)?;
-            return Ok(ts.to_zoned_datetime(base.offset().to_time_zone()));
+            let date = ts.to_zoned_datetime(base.offset().to_time_zone());
+            return Ok((ParsedDateTime::InRange(date), None));
         }
 
         // 3. Determine whether to truncate the time of day. Like GNU, a
         // relative item on its own keeps the current time of day. All other
         // inputs, including an empty or comment-only input, start at midnight.
-        let need_midnight = self.date.is_some()
-            || self.time.is_some()
-            || self.weekday.is_some()
-            || self.relative.is_empty();
+        let has_date = self.date.is_some();
+        let has_time = self.time.is_some();
+        let need_midnight =
+            has_date || has_time || self.weekday.is_some() || self.relative.is_empty();
 
         // The wall-clock time the input asks for, before the time zone
         // resolves it: GNU rejects one that falls in a DST gap.
@@ -300,11 +314,11 @@ impl DateTimeBuilder {
         }
 
         // 4b. Apply time.
-        let mut fixed_offset = self.offset.is_some();
-        if let Some(time) = self.time.clone() {
+        let mut offset_source = self.offset.is_some().then_some(OffsetSource::Zone);
+        if let Some(time) = self.time {
             if let Some(offset) = &time.offset {
                 dt = dt.datetime().to_zoned_datetime(offset.try_into()?)?;
-                fixed_offset = true;
+                offset_source = Some(OffsetSource::Time);
             }
 
             let t: civil::Time = time.try_into()?;
@@ -314,17 +328,18 @@ impl DateTimeBuilder {
 
         // A date or time that names a moment the time zone skips does not
         // exist; jiff would move it past the gap.
-        if !fixed_offset && dt.datetime() != wanted {
+        if offset_source.is_none() && dt.datetime() != wanted {
             return Err("local time does not exist in this time zone".into());
         }
 
-        // 4c. Apply weekday.
-        if let Some(weekday::Weekday { mut offset, day }) = self.weekday {
-            if self.time.is_none() {
+        // 4c. Keep the requested weekday for the trace even when the date wins.
+        let weekday = self
+            .weekday
+            .map(|w| (civil::Weekday::from(w.day), w.offset));
+        if let Some((target, mut offset)) = weekday.filter(|_| !has_date) {
+            if !has_time {
                 dt = dt.with().time(civil::time(0, 0, 0, 0)).build()?;
             }
-
-            let target = day.into();
 
             // If the current day is not the target day, we need to adjust
             // the x value to ensure we find the correct day.
@@ -374,7 +389,16 @@ impl DateTimeBuilder {
         }
 
         // 4e. Apply relative adjustments.
+        let mut trace = record_trace.then(|| ParseTrace {
+            start: dt.clone(),
+            has_date,
+            has_time,
+            weekday,
+            offset: offset_source,
+            adjustments: Vec::with_capacity(self.relative.len()),
+        });
         for rel in self.relative {
+            let span: Span = rel.try_into()?;
             dt = match rel {
                 relative::Relative::Years(_) | relative::Relative::Months(_) => {
                     // GNU way of calculating relative months and years.
@@ -382,7 +406,7 @@ impl DateTimeBuilder {
                     // this day. If this day does not exist in the target month it overflows
                     // the difference.
                     let original_day_of_month = dt.day();
-                    dt = dt.checked_add::<Span>(rel.try_into()?)?;
+                    dt = dt.checked_add(span)?;
                     if original_day_of_month != dt.day() {
                         dt = dt.checked_add(
                             (original_day_of_month.checked_sub(dt.day()).unwrap_or(0)).days(),
@@ -390,11 +414,17 @@ impl DateTimeBuilder {
                     }
                     dt
                 }
-                _ => dt.checked_add::<Span>(rel.try_into()?)?,
+                _ => dt.checked_add(span)?,
             };
+            if let Some(trace) = &mut trace {
+                trace.adjustments.push(RelativeAdjustment {
+                    span,
+                    after: dt.clone(),
+                });
+            }
         }
 
-        Ok(dt)
+        Ok((ParsedDateTime::InRange(dt), trace))
     }
 
     fn build_extended(self) -> Result<ParsedDateTime, error::Error> {
@@ -420,6 +450,7 @@ impl DateTimeBuilder {
             (None, None) => ZonedDateTime::now(),
         };
         let rule_tz = base.time_zone().clone();
+        let weekday = weekday.filter(|_| date.is_none());
 
         // See `build_in_range` for why a relative item alone keeps the
         // current time of day.
