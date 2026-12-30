@@ -602,3 +602,23 @@ fn test_relative_item_moves_past_dst_gap() {
         "2018-11-04T01:00:00-02:00[America/Sao_Paulo]"
     );
 }
+
+#[test]
+fn test_repeated_midnight_resolves_to_first_occurrence() {
+    // In Atlantic/Azores the clocks go back over midnight on 2026-10-25,
+    // so that day's midnight occurs twice. GNU `date` picks the first
+    // occurrence regardless of the season the base instant falls in.
+    for base in [
+        "2026-07-01T12:00:00[Atlantic/Azores]",
+        "2026-12-01T12:00:00[Atlantic/Azores]",
+    ] {
+        let base: jiff::ZonedDateTime = base.parse().unwrap();
+        for (input, expected) in [
+            ("2026-10-25", 1_792_886_400),
+            ("2026-10-25 00:30", 1_792_888_200),
+        ] {
+            let parsed = parse_datetime::parse_datetime_at_date(base.clone(), input).unwrap();
+            assert_eq!(parsed.unix_epoch_second(), expected, "{base} {input}");
+        }
+    }
+}
