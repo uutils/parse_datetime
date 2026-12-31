@@ -170,7 +170,11 @@ pub(super) fn iso1(input: &mut &str) -> ModalResult<Date> {
 ///
 /// This is also used by [`combined`](super::combined).
 pub(super) fn iso2(input: &mut &str) -> ModalResult<Date> {
-    let date_str = take_while(5.., AsChar::is_dec_digit).parse_next(input)?;
+    // A number followed by a unit is a relative item, even when the digits
+    // could also be read as a compact date: GNU date reads `10203 days` as
+    // 10203 days, not as 0001-02-03 plus one day.
+    not(relative::parse).parse_next(input)?;
+    let date_str = s(take_while(5.., AsChar::is_dec_digit)).parse_next(input)?;
     let len = date_str.len();
 
     let year = &date_str[..len - 4];
@@ -400,7 +404,7 @@ mod tests {
             day: 3,
         };
 
-        for mut s in ["10203", "0010203", "00010203", "000010203"] {
+        for mut s in ["10203", "0010203", "00010203", "000010203", " 10203"] {
             let old_s = s.to_owned();
             assert_eq!(parse(&mut s).unwrap(), reference, "Format string: {old_s}");
         }
