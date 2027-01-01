@@ -261,8 +261,8 @@ fn literal2(input: &mut &str) -> ModalResult<Date> {
                     // A number of one or two digits is not a year either. It is
                     // left for the next item, like the hour in `Dec 7 8 pm`.
                     (
-                        not(relative::parse),
                         peek(year_str.verify(|year: &str| year.len() > 2)),
+                        not(relative::parse),
                     )
                         .void(),
                 )),

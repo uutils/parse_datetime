@@ -161,6 +161,7 @@ fn test_month_day_then_number_and_unit(#[case] input: &str, #[case] expected: &s
 #[case::hour_then_zone("Nov 14 22 UTC", "2027-11-14 22:00:00+00:00")]
 #[case::hour_then_relative("Nov 14 22 +1 day", "2027-11-15 22:00:00+00:00")]
 #[case::hour_after_relative("today Nov 14 22", "2027-11-14 22:00:00+00:00")]
+#[case::hour_and_minute_after_relative("today 11/14 1030", "2027-11-14 10:30:00+00:00")]
 #[case::hour_after_weekday("mon Nov 14 7", "2027-11-14 07:00:00+00:00")]
 #[case::hour_after_us_date("11/14 22", "2027-11-14 22:00:00+00:00")]
 #[case::hour_then_year("Nov 14 10 2022", "2022-11-14 10:00:00+00:00")]
