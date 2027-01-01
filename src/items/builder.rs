@@ -152,16 +152,20 @@ impl DateTimeBuilder {
     /// Sets a pure number that can be interpreted as either a year or time
     /// depending on the current state of the builder.
     ///
-    /// If a date is already set but lacks a year, the number is interpreted as
-    /// a year. Otherwise, it's interpreted as a time in HHMM, HMM, HH, or H
-    /// format.
+    /// If a date is already set but lacks a year, and no relative item is set,
+    /// the number is interpreted as a year when a time is set too or when it
+    /// has more than two digits. Otherwise, it's interpreted as a time in
+    /// HHMM, HMM, HH, or H format.
     fn set_pure(mut self, pure: String) -> Result<Self, &'static str> {
         if self.timestamp.is_some() {
             return Err("timestamp cannot be combined with other date/time items");
         }
 
         if let Some(date) = self.date.as_mut() {
-            if date.year.is_none() {
+            if date.year.is_none()
+                && self.relative.is_empty()
+                && (self.time.is_some() || pure.len() > 2)
+            {
                 date.year = Some(year::year_from_str(&pure)?);
                 return Ok(self);
             }

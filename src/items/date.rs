@@ -28,7 +28,7 @@
 
 use winnow::{
     ascii::alpha1,
-    combinator::{alt, eof, not, opt, preceded, terminated},
+    combinator::{alt, eof, not, opt, peek, preceded, terminated},
     error::ErrMode,
     stream::AsChar,
     token::take_while,
@@ -258,7 +258,13 @@ fn literal2(input: &mut &str) -> ModalResult<Date> {
                     // distinguish with floats.
                     s(terminated(',', multispace1)).void(),
                     // Without a comma, `Dec 7 2 days` is a relative item, not a year.
-                    not(relative::parse).void(),
+                    // A number of one or two digits is not a year either. It is
+                    // left for the next item, like the hour in `Dec 7 8 pm`.
+                    (
+                        peek(year_str.verify(|year: &str| year.len() > 2)),
+                        not(relative::parse),
+                    )
+                        .void(),
                 )),
                 year_str,
             ),
