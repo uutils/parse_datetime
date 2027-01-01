@@ -147,6 +147,51 @@ fn test_month_day_then_number_and_unit(#[case] input: &str, #[case] expected: &s
     check_relative(base, input, expected);
 }
 
+// Without a comma, a number of one or two digits after month and day is not
+// the year. It is the hour, or it starts the next item. It is only the year
+// when a time comes before it. Checked with GNU date 9.12.
+#[rstest]
+#[case::hour_pm("Dec 25 8 pm", "2027-12-25 20:00:00+00:00")]
+#[case::hour_am("Jan 5 9 am", "2027-01-05 09:00:00+00:00")]
+#[case::hour_am_with_dots("Jan 5 9 a.m.", "2027-01-05 09:00:00+00:00")]
+#[case::hour_pm_then_relative("Dec 25 8 pm tomorrow", "2027-12-26 20:00:00+00:00")]
+#[case::two_digit_hour("Feb 7 16", "2027-02-07 16:00:00+00:00")]
+#[case::one_digit_hour("Feb 7 5", "2027-02-07 05:00:00+00:00")]
+#[case::hour_zero("Feb 7 0", "2027-02-07 00:00:00+00:00")]
+#[case::hour_then_zone("Nov 14 22 UTC", "2027-11-14 22:00:00+00:00")]
+#[case::hour_then_relative("Nov 14 22 +1 day", "2027-11-15 22:00:00+00:00")]
+#[case::hour_after_relative("today Nov 14 22", "2027-11-14 22:00:00+00:00")]
+#[case::hour_after_weekday("mon Nov 14 7", "2027-11-14 07:00:00+00:00")]
+#[case::hour_after_us_date("11/14 22", "2027-11-14 22:00:00+00:00")]
+#[case::hour_then_year("Nov 14 10 2022", "2022-11-14 10:00:00+00:00")]
+#[case::hour_then_short_year("Nov 14 1 2", "0002-11-14 01:00:00+00:00")]
+#[case::ordinal_weekday("Nov 14 2 sun", "2027-11-14 00:00:00+00:00")]
+#[case::three_digits_are_the_year("Feb 7 016", "0016-02-07 00:00:00+00:00")]
+#[case::comma_keeps_the_year("Feb 7, 16", "2016-02-07 00:00:00+00:00")]
+#[case::day_first_keeps_the_year("7 Feb 16", "2016-02-07 00:00:00+00:00")]
+#[case::time_before_keeps_the_year("10:00 Feb 7 16", "2016-02-07 10:00:00+00:00")]
+#[case::time_between_keeps_the_year("Nov 14 10:00 22", "2022-11-14 10:00:00+00:00")]
+fn test_month_day_then_short_number(#[case] input: &str, #[case] expected: &str) {
+    let base = "2027-01-01 12:00:00"
+        .parse::<DateTime>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC)
+        .unwrap();
+    check_relative(base, input, expected);
+}
+
+#[rstest]
+#[case::hour_37("May 9 37")]
+#[case::hour_24("Nov 14 24")]
+#[case::hour_then_time("Feb 7 16 10:00")]
+#[case::second_number_after_relative("today Nov 14 10:00 22")]
+fn test_month_day_then_short_number_rejected(#[case] input: &str) {
+    assert!(
+        parse_datetime::parse_datetime(input).is_err(),
+        "`{input}` should be rejected, as GNU date does"
+    );
+}
+
 #[rstest]
 #[case::tz_prefix_est5("TZ=\"EST5\" 1970-01-01 00:00", "1970-01-01 00:00:00-05:00")]
 #[case::tz_prefix_pst8("TZ=\"PST8\" 1970-01-01 00:00", "1970-01-01 00:00:00-08:00")]
