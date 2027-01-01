@@ -234,6 +234,77 @@ pub fn parse_datetime_at_date<S: AsRef<str> + Clone>(
     items::parse_at_date(date, input).map_err(|e| e.into())
 }
 
+/// Where the parser found a fixed UTC offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OffsetSource {
+    /// An offset attached to a time, as in `12:30+05:30`.
+    Time,
+    /// A separate zone item, as in `12:30 UTC`.
+    Zone,
+}
+
+/// One relative adjustment in a [`ParseTrace`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RelativeAdjustment {
+    /// The span requested by the input.
+    pub span: jiff::Span,
+    /// The date and time after applying the span, including calendar overflow.
+    pub after: ZonedDateTime,
+}
+
+/// How an in-range calendar expression was resolved.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ParseTrace {
+    /// Resolved date and time before applying any relative items.
+    pub start: ZonedDateTime,
+    /// Whether the input supplied a calendar date.
+    pub has_date: bool,
+    /// Whether the input supplied a time of day, including explicit midnight.
+    pub has_time: bool,
+    /// Weekday and ordinal, even when ignored because of a calendar date.
+    pub weekday: Option<(jiff::civil::Weekday, i32)>,
+    /// Source of a fixed offset, if one was supplied.
+    pub offset: Option<OffsetSource>,
+    /// Relative adjustments in the order they were applied.
+    pub adjustments: Vec<RelativeAdjustment>,
+}
+
+/// Parse an expression like [`parse_datetime_at_date`] and record how it was resolved.
+///
+/// The trace is absent for epoch timestamps and expressions that require
+/// extended-year arithmetic, even if the final date is back in range.
+/// Use [`parse_datetime_at_date`] to skip collecting these steps.
+///
+/// # Examples
+///
+/// ```
+/// use jiff::{civil::date, tz::TimeZone};
+/// use parse_datetime::parse_datetime_at_date_with_trace;
+///
+/// let base = date(2024, 1, 31).at(0, 0, 0, 0).to_zoned_datetime(TimeZone::UTC)?;
+/// let (result, trace) = parse_datetime_at_date_with_trace(base, "1 month 1 day")?;
+/// let trace = trace.unwrap();
+/// assert_eq!(trace.start.date(), date(2024, 1, 31));
+/// let month = &trace.adjustments[0];
+/// assert_eq!(month.span.get_months(), 1);
+/// assert_eq!(month.after.date(), date(2024, 3, 2));
+/// assert_eq!(result.as_zoned().unwrap().date(), date(2024, 3, 3));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns [`ParseDateTimeError::InvalidInput`] if the expression cannot be parsed.
+pub fn parse_datetime_at_date_with_trace(
+    date: ZonedDateTime,
+    input: impl AsRef<str>,
+) -> Result<(ParsedDateTime, Option<ParseTrace>), ParseDateTimeError> {
+    Ok(items::parse_at_date_with_trace(date, input.as_ref())?)
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::{

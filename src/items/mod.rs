@@ -91,6 +91,13 @@ pub(crate) fn parse_at_date<S: AsRef<str> + Clone>(
     }
 }
 
+pub(crate) fn parse_at_date_with_trace(
+    base: ZonedDateTime,
+    mut input: &str,
+) -> Result<(ParsedDateTime, Option<crate::ParseTrace>), Error> {
+    parse(&mut input)?.set_base(base).build_with_trace()
+}
+
 /// Parse a date and time string and resolve it against the current local date
 /// and time, returning a [`ParsedDateTime`] result.
 pub(crate) fn parse_at_local<S: AsRef<str> + Clone>(input: S) -> Result<ParsedDateTime, Error> {
