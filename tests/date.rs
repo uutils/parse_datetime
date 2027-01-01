@@ -76,6 +76,60 @@ fn test_absolute_date_numeric(#[case] input: &str, #[case] expected: &str) {
     check_absolute(input, expected);
 }
 
+// A compact YYYYMMDD date is accepted after another item, like GNU date.
+// Checked with GNU date 9.4, TZ=UTC.
+#[rstest]
+#[case::time_before_compact_date("10:00 20261207", "2026-12-07 10:00:00+00:00")]
+#[case::weekday_before_compact_date("monday 20261207", "2026-12-07 00:00:00+00:00")]
+#[case::zone_before_compact_date("PST 20261207", "2026-12-07 00:00:00-08:00")]
+#[case::compact_date_before_time("20261207 10:00", "2026-12-07 10:00:00+00:00")]
+#[case::time_before_dashed_date("10:00 2026-12-07", "2026-12-07 10:00:00+00:00")]
+fn test_compact_date_after_other_items(#[case] input: &str, #[case] expected: &str) {
+    check_absolute(input, expected);
+}
+
+#[test]
+fn test_relative_before_compact_date() {
+    let base = "2026-01-01 12:00:00"
+        .parse::<DateTime>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC)
+        .unwrap();
+    check_relative(base, "next month 20261207", "2027-01-07 00:00:00+00:00");
+}
+
+// A 5+ digit count followed by a unit is a relative item, not a compact date.
+// Checked with GNU date 9.4.
+#[rstest]
+#[case::time_then_days("10:00 10203 days", "2054-12-07 10:00:00+00:00")]
+#[case::weekday_then_days("monday 3 days", "2027-01-07 00:00:00+00:00")]
+#[case::time_then_days_ago("10:00 5 days ago", "2026-12-26 10:00:00+00:00")]
+fn test_number_and_unit_after_other_item(#[case] input: &str, #[case] expected: &str) {
+    let base = "2026-12-31 12:00:00"
+        .parse::<DateTime>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC)
+        .unwrap();
+    check_relative(base, input, expected);
+}
+
+#[test]
+fn test_relative_then_number_and_unit() {
+    let base = "2026-12-31 12:00:00"
+        .parse::<DateTime>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC)
+        .unwrap();
+    check_relative(base, "tomorrow 10203 days", "2054-12-08 12:00:00+00:00");
+}
+
+#[rstest]
+#[case::comment_before_compact_date("(c) 20261207", "2026-12-07 00:00:00+00:00")]
+#[case::time_comment_compact_date("10:00 (c) 20261207", "2026-12-07 10:00:00+00:00")]
+fn test_comment_before_compact_date(#[case] input: &str, #[case] expected: &str) {
+    check_absolute(input, expected);
+}
+
 // Any run of ASCII whitespace may separate items, like in GNU date. The
 // expected values were verified with GNU date (`date -d 'input'`).
 #[rstest]

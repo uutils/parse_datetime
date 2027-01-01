@@ -29,14 +29,15 @@
 use winnow::{
     ascii::alpha1,
     combinator::{alt, eof, not, opt, preceded, terminated},
+    error::ContextError,
     error::ErrMode,
-    stream::AsChar,
+    stream::{AsChar, Stream},
     token::take_while,
     ModalResult, Parser,
 };
 
 use super::{
-    primitive::{ctx_err, dec_uint, multispace1, s},
+    primitive::{ctx_err, dec_uint, multispace1, s, space},
     relative,
     year::{year_from_str, year_str},
 };
@@ -170,7 +171,33 @@ pub(super) fn iso1(input: &mut &str) -> ModalResult<Date> {
 ///
 /// This is also used by [`combined`](super::combined).
 pub(super) fn iso2(input: &mut &str) -> ModalResult<Date> {
-    let date_str = take_while(5.., AsChar::is_dec_digit).parse_next(input)?;
+    let start = input.checkpoint();
+    // A compact date starts with a digit, or with space, a comment, or an
+    // ignorable sign before those digits. Reject other prefixes here so a
+    // relative item such as `+3 days` does not enter `space()`.
+    match input.as_bytes() {
+        [b'+' | b'-', digit, ..] if digit.is_ascii_digit() => {
+            return Err(ErrMode::Backtrack(ctx_err("compact date")));
+        }
+        [byte, ..]
+            if byte.is_ascii_digit()
+                || matches!(
+                    byte,
+                    b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b'(' | b'+' | b'-'
+                ) => {}
+        _ => return Err(ErrMode::Backtrack(ctx_err("compact date"))),
+    }
+    let date_str = s(take_while(5.., AsChar::is_dec_digit)).parse_next(input)?;
+    // A number followed by a unit is a relative item, even when the digits
+    // could also be read as a compact date: GNU date reads `10203 days` as
+    // 10203 days, not as 0001-02-03 plus one day. Check only for a following
+    // unit instead of running the full relative parser on every item.
+    if relative_unit_follows(date_str, input) {
+        input.reset(&start);
+        return Err(ErrMode::Backtrack(ctx_err(
+            "number followed by a unit is a relative item",
+        )));
+    }
     let len = date_str.len();
 
     let year = &date_str[..len - 4];
@@ -313,6 +340,62 @@ fn literal_month(input: &mut &str) -> ModalResult<u8> {
         .parse_next(input)
 }
 
+/// Return true when `digits` plus the remaining input is a relative item.
+///
+/// Integer seconds may be a `u64` that fits in `i64`, matching `relative::seconds`.
+/// Other units use an `i32` ordinal. A fractional count is relative only with a
+/// seconds unit, and the separator must follow the digits immediately.
+fn relative_unit_follows(digits: &str, rest: &str) -> bool {
+    let Ok(count) = digits.parse::<u64>() else {
+        return false;
+    };
+    let seconds_count = i64::try_from(count).is_ok();
+
+    // `sec_and_nsec` does not skip space between the integer and the separator.
+    if let Some(after_sep) = rest.strip_prefix(['.', ',']) {
+        let frac_len = after_sep.bytes().take_while(u8::is_ascii_digit).count();
+        if frac_len == 0 || !seconds_count {
+            return false;
+        }
+        let mut rest = &after_sep[frac_len..];
+        let _ = space::<ContextError>(&mut rest);
+        return seconds_unit(rest);
+    }
+
+    let mut rest = rest;
+    let _ = space::<ContextError>(&mut rest);
+    if seconds_count && seconds_unit(rest) {
+        return true;
+    }
+    count <= i32::MAX as u64 && relative_unit(rest)
+}
+
+fn relative_unit(input: &str) -> bool {
+    let unit_len = input.bytes().take_while(u8::is_ascii_alphabetic).count();
+    if unit_len == 0 {
+        return false;
+    }
+    let unit = &input[..unit_len];
+    matches!(
+        unit.strip_suffix('s').unwrap_or(unit),
+        "year"
+            | "month"
+            | "fortnight"
+            | "week"
+            | "day"
+            | "hour"
+            | "minute"
+            | "min"
+            | "second"
+            | "sec"
+    )
+}
+
+fn seconds_unit(input: &str) -> bool {
+    let unit_len = input.bytes().take_while(u8::is_ascii_alphabetic).count();
+    matches!(&input[..unit_len], "seconds" | "second" | "sec" | "secs")
+}
+
 fn month_from_str(s: &str) -> ModalResult<u8> {
     s.parse::<u8>()
         .map_err(|_| ErrMode::Backtrack(ctx_err("month must be a valid u8 number")))
@@ -400,7 +483,7 @@ mod tests {
             day: 3,
         };
 
-        for mut s in ["10203", "0010203", "00010203", "000010203"] {
+        for mut s in ["10203", "0010203", "00010203", "000010203", " 10203"] {
             let old_s = s.to_owned();
             assert_eq!(parse(&mut s).unwrap(), reference, "Format string: {old_s}");
         }
