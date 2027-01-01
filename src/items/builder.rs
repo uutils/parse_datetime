@@ -286,6 +286,8 @@ impl DateTimeBuilder {
             base
         };
 
+        let has_date_or_time = self.date.is_some() || self.time.is_some();
+
         // 4a. Apply date.
         if let Some(date) = self.date {
             let d: civil::Date = if date.year.is_some() {
@@ -310,6 +312,17 @@ impl DateTimeBuilder {
             let t: civil::Time = time.try_into()?;
             wanted = wanted.date().to_datetime(t);
             dt = dt.with().time(t).build()?;
+        }
+
+        // A wall-clock time that occurs twice (a DST fold) resolves to its
+        // first occurrence, as in GNU `date`. Resolving `wanted` directly
+        // avoids inheriting the base instant's offset, which made the
+        // result depend on the season the base fell in.
+        if has_date_or_time && !fixed_offset {
+            dt = dt
+                .time_zone()
+                .to_ambiguous_zoned_datetime(wanted)
+                .earlier()?;
         }
 
         // A date or time that names a moment the time zone skips does not
